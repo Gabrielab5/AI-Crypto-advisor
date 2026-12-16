@@ -9,15 +9,27 @@ const { verifySmtp }     = require('./routes/auth');
 
 const PORT = process.env.PORT || 5000;
 
-async function start() {
-  try {
-    await pool.query('SELECT 1');
-    console.log('✓ Database connected');
-  } catch (err) {
-    console.error('✗ Database connection failed:', err.message);
-    console.error('  Make sure DATABASE_URL is set and the DB is running.');
-    process.exit(1);
+// Log instead of crashing on stray async errors
+process.on('unhandledRejection', (err) => console.error('[unhandledRejection]', err));
+
+// Retry the DB a few times instead of exiting on the first failure
+async function connectDb(retries = 5) {
+  for (let i = 1; i <= retries; i++) {
+    try {
+      await pool.query('SELECT 1');
+      console.log('✓ Database connected');
+      return true;
+    } catch (err) {
+      console.error(`✗ Database connection failed (${i}/${retries}):`, err.message);
+      await new Promise(r => setTimeout(r, 2000 * i)); // backoff: 2s, 4s, 6s...
+    }
   }
+  return false;
+}
+
+async function start() {
+  const dbOk = await connectDb();
+  if (!dbOk) console.error('  DB still unreachable — starting anyway; /health will report db: disconnected');
 
   try {
     await init();
